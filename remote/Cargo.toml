@@ -1,6 +1,6 @@
 [package]
 name = "muzeeka_remote"
-version = "1.0.0"
+version = "1.0.4"
 edition = "2021"
 
 [lib]
