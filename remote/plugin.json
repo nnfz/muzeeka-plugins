@@ -1,7 +1,7 @@
 {
   "id": "muzeeka.remote",
   "name": "Remote control",
-  "version": "1.0.0",
+  "version": "1.0.4",
   "author": "nnfz",
   "description": "Control playback from a phone or browser on the same network.",
   "main": "remote.dll",
