@@ -1,5 +1,7 @@
 # Muzeeka plugins
 
+<img src="readme/header_w-bg.png" alt="muzeeka plugins" width="auto" />
+
 > Русская версия: [README_RU.md](README_RU.md)
 
 Muzeeka supports two kinds of plugins: **JS** (a script run by the embedded Boa engine) and
