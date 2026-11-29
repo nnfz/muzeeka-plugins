@@ -1,21 +1,14 @@
 mod muzeeka_plugin;
 
 use std::os::raw::c_int;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::sync::Mutex;
+use std::thread;
 use std::time::Duration;
 
 use muzeeka_plugin::{MuzeekaHost, MUZEEKA_PLUGIN_ABI};
 use serde_json::{json, Value};
 
-struct State {
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-    host: MuzeekaHost,
-}
-
-static STATE: Mutex<Option<State>> = Mutex::new(None);
+static HOST: Mutex<Option<MuzeekaHost>> = Mutex::new(None);
 
 const DEFAULT_PORT: u64 = 8765;
 
@@ -54,28 +47,6 @@ fn log(host: &MuzeekaHost, level: &str, message: String) {
     let _ = host.call(level, &json!({ "message": message }).to_string());
 }
 
-fn serve(host: &MuzeekaHost, port: u64) -> bool {
-    let payload = json!({
-        "port": port,
-        "staticDir": "ui",
-        "mount": ["player-api"]
-    });
-    match host.call("http.serve", &payload.to_string()) {
-        Ok(_) => {
-            log(host, "log.info", format!("remote listening on port {port}"));
-            true
-        }
-        Err(err) => {
-            log(
-                host,
-                "log.error",
-                format!("http.serve on {port} failed: {err}"),
-            );
-            false
-        }
-    }
-}
-
 #[no_mangle]
 pub extern "C" fn muzeeka_plugin_abi() -> u32 {
     MUZEEKA_PLUGIN_ABI
@@ -88,51 +59,47 @@ pub extern "C" fn muzeeka_plugin_start(host: *const MuzeekaHost) -> c_int {
     }
     let host = unsafe { *host };
 
-    let mut current = read_port(&host);
-    if !serve(&host, current) {
-        return 2;
-    }
+    let port = read_port(&host);
+    let payload = json!({
+        "port": port,
+        "staticDir": "ui",
+        "mount": ["player-api"]
+    })
+    .to_string();
 
-    let stop = Arc::new(AtomicBool::new(false));
-    let flag = stop.clone();
-    let thread = thread::spawn(move || {
-        while !flag.load(Ordering::Relaxed) {
-            for _ in 0..10 {
-                if flag.load(Ordering::Relaxed) {
-                    return;
+    let mut last_error = String::new();
+    for _ in 0..10 {
+        match host.call("http.serve", &payload) {
+            Ok(_) => {
+                log(
+                    &host,
+                    "log.info",
+                    format!("remote listening on port {port}"),
+                );
+                if let Ok(mut slot) = HOST.lock() {
+                    *slot = Some(host);
                 }
-                thread::sleep(Duration::from_millis(100));
+                return 0;
             }
-            let wanted = read_port(&host);
-            if wanted != current {
-                let _ = host.call("http.stop", "{}");
-                if serve(&host, wanted) {
-                    current = wanted;
-                } else if serve(&host, current) {
-                    log(&host, "log.error", format!("kept previous port {current}"));
-                }
+            Err(err) => {
+                last_error = err;
+                thread::sleep(Duration::from_millis(150));
             }
         }
-    });
-
-    if let Ok(mut slot) = STATE.lock() {
-        *slot = Some(State {
-            stop,
-            thread: Some(thread),
-            host,
-        });
     }
-    0
+
+    log(
+        &host,
+        "log.error",
+        format!("http.serve on {port} failed: {last_error}"),
+    );
+    2
 }
 
 #[no_mangle]
 pub extern "C" fn muzeeka_plugin_stop() {
-    let state = STATE.lock().ok().and_then(|mut slot| slot.take());
-    if let Some(mut state) = state {
-        state.stop.store(true, Ordering::Relaxed);
-        if let Some(handle) = state.thread.take() {
-            let _ = handle.join();
-        }
-        let _ = state.host.call("http.stop", "{}");
+    let host = HOST.lock().ok().and_then(|mut slot| slot.take());
+    if let Some(host) = host {
+        let _ = host.call("http.stop", "{}");
     }
 }
